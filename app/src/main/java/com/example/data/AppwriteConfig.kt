@@ -4,7 +4,7 @@ object AppwriteConfig {
     const val ENDPOINT = "https://cloud.appwrite.io/v1"
     const val ALLOWED_HOST = "cloud.appwrite.io"
     const val PROJECT_ID = "6b276f07001c5b427e2f"
-    const val DATABASE_ID = "photo_app_db"
+    const val DATABASE_ID = "6b27e8fe000b7476b67b"
     const val RESPONSE_FORMAT = "1.6.0"
 
     object Collections {
