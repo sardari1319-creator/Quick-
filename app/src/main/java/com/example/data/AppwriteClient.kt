@@ -1,0 +1,510 @@
+package com.example.data
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLEncoder
+import java.security.SecureRandom
+import java.util.concurrent.TimeUnit
+
+class AppwriteClient(
+    private val sessionStore: SessionStore
+) {
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+    private val secureRandom = SecureRandom()
+
+    private fun isAppwriteHost(host: String): Boolean {
+        return host.equals(AppwriteConfig.ALLOWED_HOST, ignoreCase = true) ||
+            host.endsWith(".${AppwriteConfig.ALLOWED_HOST}", ignoreCase = true)
+    }
+
+    val okHttpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .writeTimeout(45, TimeUnit.SECONDS)
+        .addInterceptor { chain ->
+            val original = chain.request()
+            val isAppwrite = original.url.scheme == "https" && isAppwriteHost(original.url.host)
+
+            if (!isAppwrite) {
+                return@addInterceptor chain.proceed(original)
+            }
+
+            val isCreateSession = original.method.equals("POST", ignoreCase = true) &&
+                original.url.encodedPath.endsWith("/account/sessions/email")
+
+            val builder = original.newBuilder()
+                .header("X-Appwrite-Project", AppwriteConfig.PROJECT_ID)
+                .header("X-Appwrite-Response-Format", AppwriteConfig.RESPONSE_FORMAT)
+
+            if (!isCreateSession) {
+                val fallbackJson = sessionStore.getFallbackCookie()
+                if (!fallbackJson.isNullOrBlank()) {
+                    builder.header("X-Fallback-Cookies", fallbackJson)
+                    buildCookieHeader(fallbackJson)?.let { cookieHeader ->
+                        builder.header("Cookie", cookieHeader)
+                    }
+                }
+            }
+
+            val response = chain.proceed(builder.build())
+            captureSessionCookies(response.header("X-Fallback-Cookies"), response.headers("Set-Cookie"))
+            response
+        }
+        .build()
+
+    private fun buildCookieHeader(fallbackJson: String): String? {
+        return try {
+            val obj = JSONObject(fallbackJson)
+            val keys = obj.keys()
+            val pairs = mutableListOf<String>()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val value = obj.optString(key)
+                if (key.isNotBlank() && value.isNotBlank()) {
+                    pairs.add("$key=$value")
+                }
+            }
+            pairs.takeIf { it.isNotEmpty() }?.joinToString("; ")
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun captureSessionCookies(fallbackHeader: String?, setCookieHeaders: List<String>) {
+        val existing = try {
+            sessionStore.getFallbackCookie()?.let { JSONObject(it) } ?: JSONObject()
+        } catch (_: Exception) {
+            JSONObject()
+        }
+
+        var changed = false
+
+        if (!fallbackHeader.isNullOrBlank() && fallbackHeader != "{}") {
+            try {
+                val incoming = JSONObject(fallbackHeader)
+                val keys = incoming.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val value = incoming.optString(key)
+                    if (key.isNotBlank()) {
+                        if (value.isBlank() || value.equals("deleted", ignoreCase = true)) {
+                            existing.remove(key)
+                        } else {
+                            existing.put(key, value)
+                        }
+                        changed = true
+                    }
+                }
+            } catch (_: Exception) {
+                // Ignore malformed fallback header and continue reading Set-Cookie.
+            }
+        }
+
+        for (raw in setCookieHeaders) {
+            val pair = raw.substringBefore(";").trim()
+            val eq = pair.indexOf('=')
+            if (eq <= 0) continue
+            val name = pair.substring(0, eq).trim()
+            val value = pair.substring(eq + 1).trim()
+            if (name.startsWith("a_session_")) {
+                if (value.isBlank() || value.equals("deleted", ignoreCase = true)) {
+                    existing.remove(name)
+                } else {
+                    existing.put(name, value)
+                }
+                changed = true
+            }
+        }
+
+        if (changed) {
+            sessionStore.saveFallbackCookie(existing.toString())
+        }
+    }
+
+    fun hasSavedSession(): Boolean = !sessionStore.getFallbackCookie().isNullOrBlank()
+
+    fun clearSession() {
+        sessionStore.clear()
+    }
+
+    fun generateUniqueId(): String {
+        val nowMs = System.currentTimeMillis()
+        val seconds = nowMs / 1000L
+        val micros = (nowMs % 1000L) * 1000L + secureRandom.nextInt(1000)
+        val timePart = java.lang.String.format("%08x%05x", seconds and 0xFFFFFFFFL, micros and 0xFFFFFL)
+        val randBytes = ByteArray(4)
+        secureRandom.nextBytes(randBytes)
+        val randPart = randBytes.joinToString("") { "%02x".format(it) }.take(7)
+        return "$timePart$randPart"
+    }
+
+    fun getFileViewUrl(bucketId: String, fileId: String): String {
+        val encodedBucket = URLEncoder.encode(bucketId, "UTF-8")
+        val encodedFile = URLEncoder.encode(fileId, "UTF-8")
+        val encodedProject = URLEncoder.encode(AppwriteConfig.PROJECT_ID, "UTF-8")
+        return "${AppwriteConfig.ENDPOINT}/storage/buckets/$encodedBucket/files/$encodedFile/view?project=$encodedProject"
+    }
+
+    suspend fun createEmailSession(email: String, password: String) {
+        // Clear any stale saved session so Appwrite never blocks login with "session is active".
+        sessionStore.clear()
+        val payload = JSONObject()
+            .put("email", email.trim())
+            .put("password", password)
+        val sessionJson = executeJson(
+            method = "POST",
+            path = "/account/sessions/email",
+            body = payload
+        )
+        // Extra safety: if server returned a secret in JSON without Set-Cookie/X-Fallback-Cookies, store it.
+        if (!hasSavedSession()) {
+            val secret = sessionJson.optString("secret")
+            if (secret.isNotBlank()) {
+                val cookieName = "a_session_${AppwriteConfig.PROJECT_ID}"
+                val obj = JSONObject().put(cookieName, secret)
+                sessionStore.saveFallbackCookie(obj.toString())
+            }
+        }
+    }
+
+    suspend fun deleteCurrentSession() {
+        try {
+            executeJson(method = "DELETE", path = "/account/sessions/current", body = null)
+        } finally {
+            sessionStore.clear()
+        }
+    }
+
+    suspend fun getAccount(): UserAccount {
+        val json = executeJson(method = "GET", path = "/account", body = null)
+        val labelsArray = json.optJSONArray("labels")
+        val labels = buildList {
+            if (labelsArray != null) {
+                for (i in 0 until labelsArray.length()) {
+                    labelsArray.optString(i).takeIf { it.isNotBlank() }?.let(::add)
+                }
+            }
+        }
+        return UserAccount(
+            id = json.optString("\$id"),
+            name = json.optString("name"),
+            email = json.optString("email"),
+            labels = labels
+        )
+    }
+
+    suspend fun getUserProfile(uid: String): UserProfile? {
+        return try {
+            val encodedId = URLEncoder.encode(uid, "UTF-8")
+            val json = executeJson(
+                method = "GET",
+                path = "/databases/${AppwriteConfig.DATABASE_ID}/collections/${AppwriteConfig.Collections.USERS}/documents/$encodedId",
+                body = null
+            )
+            parseUserProfile(json)
+        } catch (e: AppwriteException) {
+            if (e.statusCode == 404) null else throw e
+        }
+    }
+
+    suspend fun listUsers(limit: Int = 100): List<UserProfile> {
+        val queries = listOf(buildLimitQuery(limit))
+        val json = executeJson(
+            method = "GET",
+            path = "/databases/${AppwriteConfig.DATABASE_ID}/collections/${AppwriteConfig.Collections.USERS}/documents",
+            queries = queries
+        )
+        return parseDocuments(json, ::parseUserProfile)
+    }
+
+    suspend fun listPhotos(limit: Int = 100): List<PhotoItem> {
+        val queries = listOf(buildLimitQuery(limit))
+        val json = executeJson(
+            method = "GET",
+            path = "/databases/${AppwriteConfig.DATABASE_ID}/collections/${AppwriteConfig.Collections.PHOTOS}/documents",
+            queries = queries
+        )
+        return parseDocuments(json, ::parsePhoto)
+    }
+
+    suspend fun createPhotoDocument(
+        photoId: String,
+        name: String,
+        location: String,
+        price: Double,
+        imageUrl: String,
+        storagePath: String
+    ): PhotoItem {
+        val data = JSONObject()
+            .put("name", name)
+            .put("location", location)
+            .put("price", price)
+            .put("imageURL", imageUrl)
+            .put("storagePath", storagePath)
+        val body = JSONObject()
+            .put("documentId", photoId)
+            .put("data", data)
+        val json = executeJson(
+            method = "POST",
+            path = "/databases/${AppwriteConfig.DATABASE_ID}/collections/${AppwriteConfig.Collections.PHOTOS}/documents",
+            body = body
+        )
+        return parsePhoto(json)
+    }
+
+    suspend fun deletePhotoDocument(photoId: String) {
+        val encodedId = URLEncoder.encode(photoId, "UTF-8")
+        executeJson(
+            method = "DELETE",
+            path = "/databases/${AppwriteConfig.DATABASE_ID}/collections/${AppwriteConfig.Collections.PHOTOS}/documents/$encodedId"
+        )
+    }
+
+    suspend fun listPayments(uid: String? = null, limit: Int = 100): List<PaymentRequest> {
+        val queries = buildList {
+            if (!uid.isNullOrBlank()) add(buildEqualQuery("uid", uid))
+            add(buildLimitQuery(limit))
+        }
+        val json = executeJson(
+            method = "GET",
+            path = "/databases/${AppwriteConfig.DATABASE_ID}/collections/${AppwriteConfig.Collections.PAYMENTS}/documents",
+            queries = queries
+        )
+        return parseDocuments(json, ::parsePayment)
+    }
+
+    suspend fun createPaymentDocument(
+        paymentId: String,
+        uid: String,
+        photoId: String,
+        price: Double,
+        storagePath: String,
+        proofUrl: String
+    ): PaymentRequest {
+        val data = JSONObject()
+            .put("uid", uid)
+            .put("photoId", photoId)
+            .put("price", price)
+            .put("storagePath", storagePath)
+            .put("proofURL", proofUrl)
+            .put("status", "pending")
+        val body = JSONObject()
+            .put("documentId", paymentId)
+            .put("data", data)
+        val json = executeJson(
+            method = "POST",
+            path = "/databases/${AppwriteConfig.DATABASE_ID}/collections/${AppwriteConfig.Collections.PAYMENTS}/documents",
+            body = body
+        )
+        return parsePayment(json)
+    }
+
+    suspend fun listUnlocks(uid: String, limit: Int = 100): List<UnlockRecord> {
+        val queries = listOf(buildEqualQuery("uid", uid), buildLimitQuery(limit))
+        val json = executeJson(
+            method = "GET",
+            path = "/databases/${AppwriteConfig.DATABASE_ID}/collections/${AppwriteConfig.Collections.UNLOCKS}/documents",
+            queries = queries
+        )
+        return parseDocuments(json) { doc ->
+            UnlockRecord(
+                id = doc.optString("\$id"),
+                uid = doc.optString("uid"),
+                photoId = doc.optString("photoId"),
+                unlocked = doc.optBoolean("unlocked", false)
+            )
+        }
+    }
+
+    suspend fun uploadFile(
+        bucketId: String,
+        fileId: String,
+        payload: UploadedImagePayload
+    ): String = withContext(Dispatchers.IO) {
+        val encodedBucket = URLEncoder.encode(bucketId, "UTF-8")
+        val mediaType = payload.mimeType.toMediaType()
+        val multipart = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart("fileId", fileId)
+            .addFormDataPart(
+                "file",
+                payload.fileName,
+                payload.bytes.toRequestBody(mediaType)
+            )
+            .build()
+
+        val request = Request.Builder()
+            .url("${AppwriteConfig.ENDPOINT}/storage/buckets/$encodedBucket/files")
+            .post(multipart)
+            .build()
+
+        okHttpClient.newCall(request).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw AppwriteException(
+                    message = extractErrorMessage(raw, "File upload failed (${response.code})."),
+                    statusCode = response.code
+                )
+            }
+            val json = if (raw.isNotBlank()) JSONObject(raw) else JSONObject()
+            json.optString("\$id").ifBlank { fileId }
+        }
+    }
+
+    suspend fun deleteFile(bucketId: String, fileId: String) {
+        val encodedBucket = URLEncoder.encode(bucketId, "UTF-8")
+        val encodedFile = URLEncoder.encode(fileId, "UTF-8")
+        executeJson(
+            method = "DELETE",
+            path = "/storage/buckets/$encodedBucket/files/$encodedFile"
+        )
+    }
+
+    suspend fun executeFunction(functionId: String, payload: JSONObject): JSONObject {
+        val encodedFn = URLEncoder.encode(functionId, "UTF-8")
+        val body = JSONObject()
+            .put("body", payload.toString())
+            .put("async", false)
+            .put("path", "/")
+            .put("method", "POST")
+
+        val execJson = executeJson(
+            method = "POST",
+            path = "/functions/$encodedFn/executions",
+            body = body
+        )
+        val statusCode = execJson.optInt("responseStatusCode", 200)
+        val responseBodyRaw = execJson.optString("responseBody", "")
+        val parsedBody = try {
+            if (responseBodyRaw.isNotBlank()) JSONObject(responseBodyRaw) else JSONObject()
+        } catch (_: Exception) {
+            JSONObject()
+        }
+        if (statusCode >= 400 || parsedBody.has("error")) {
+            val errorMsg = parsedBody.optString("error")
+                .ifBlank { "Function execution failed ($statusCode)." }
+            throw AppwriteException(errorMsg, statusCode)
+        }
+        return parsedBody
+    }
+
+    private suspend fun executeJson(
+        method: String,
+        path: String,
+        body: JSONObject? = null,
+        queries: List<String> = emptyList()
+    ): JSONObject = withContext(Dispatchers.IO) {
+        val baseUrl = "${AppwriteConfig.ENDPOINT}$path".toHttpUrlOrNull()
+            ?: throw AppwriteException("Invalid Appwrite endpoint URL.")
+
+        val urlBuilder = baseUrl.newBuilder()
+        queries.forEach { query ->
+            urlBuilder.addQueryParameter("queries[]", query)
+        }
+
+        val requestBuilder = Request.Builder().url(urlBuilder.build())
+        when (method.uppercase()) {
+            "GET" -> requestBuilder.get()
+            "DELETE" -> requestBuilder.delete()
+            "POST" -> requestBuilder.post((body?.toString() ?: "{}").toRequestBody(jsonMediaType))
+            "PATCH" -> requestBuilder.patch((body?.toString() ?: "{}").toRequestBody(jsonMediaType))
+            else -> throw AppwriteException("Unsupported HTTP method: $method")
+        }
+
+        okHttpClient.newCall(requestBuilder.build()).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw AppwriteException(
+                    message = extractErrorMessage(raw, "Request failed (${response.code})."),
+                    statusCode = response.code
+                )
+            }
+            if (raw.isBlank()) JSONObject() else JSONObject(raw)
+        }
+    }
+
+    private fun extractErrorMessage(raw: String, fallback: String): String {
+        return try {
+            if (raw.isBlank()) return fallback
+            val obj = JSONObject(raw)
+            obj.optString("message").ifBlank {
+                obj.optString("error").ifBlank { fallback }
+            }
+        } catch (_: Exception) {
+            fallback
+        }
+    }
+
+    private fun buildLimitQuery(limit: Int): String {
+        return JSONObject()
+            .put("method", "limit")
+            .put("values", JSONArray().put(limit))
+            .toString()
+    }
+
+    private fun buildEqualQuery(attribute: String, value: String): String {
+        return JSONObject()
+            .put("method", "equal")
+            .put("attribute", attribute)
+            .put("values", JSONArray().put(value))
+            .toString()
+    }
+
+    private fun <T> parseDocuments(json: JSONObject, mapper: (JSONObject) -> T): List<T> {
+        val docs = json.optJSONArray("documents") ?: return emptyList()
+        return buildList {
+            for (i in 0 until docs.length()) {
+                val doc = docs.optJSONObject(i) ?: continue
+                add(mapper(doc))
+            }
+        }
+    }
+
+    private fun parseUserProfile(doc: JSONObject): UserProfile {
+        return UserProfile(
+            id = doc.optString("\$id"),
+            name = doc.optString("name"),
+            email = doc.optString("email"),
+            active = if (doc.has("active") && !doc.isNull("active")) doc.optBoolean("active", true) else true
+        )
+    }
+
+    private fun parsePhoto(doc: JSONObject): PhotoItem {
+        return PhotoItem(
+            id = doc.optString("\$id"),
+            name = doc.optString("name").ifBlank { "Photo" },
+            location = doc.optString("location"),
+            price = doc.optDouble("price", 0.0).takeIf { !it.isNaN() && it >= 0.0 } ?: 0.0,
+            imageUrl = doc.optString("imageURL").takeIf(::isSafeHttpsUrl).orEmpty(),
+            storagePath = doc.optString("storagePath")
+        )
+    }
+
+    private fun parsePayment(doc: JSONObject): PaymentRequest {
+        return PaymentRequest(
+            id = doc.optString("\$id"),
+            uid = doc.optString("uid"),
+            photoId = doc.optString("photoId"),
+            price = doc.optDouble("price", 0.0).takeIf { !it.isNaN() && it >= 0.0 } ?: 0.0,
+            storagePath = doc.optString("storagePath"),
+            proofUrl = doc.optString("proofURL").takeIf(::isSafeHttpsUrl).orEmpty(),
+            status = doc.optString("status").ifBlank { "pending" }
+        )
+    }
+
+    companion object {
+        fun isSafeHttpsUrl(raw: String?): Boolean {
+            if (raw.isNullOrBlank()) return false
+            val parsed = raw.toHttpUrlOrNull() ?: return false
+            return parsed.scheme.equals("https", ignoreCase = true) && parsed.host.isNotBlank()
+        }
+    }
+}
