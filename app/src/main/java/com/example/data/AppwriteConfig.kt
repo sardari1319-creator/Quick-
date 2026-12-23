@@ -8,14 +8,14 @@ object AppwriteConfig {
     const val RESPONSE_FORMAT = "1.6.0"
 
     object Collections {
-        const val USERS = "users"
-        const val PHOTOS = "photos"
-        const val PAYMENTS = "payments"
-        const val UNLOCKS = "unlocks"
+        const val USERS = "6b27e968003c2a93c103"
+        const val PHOTOS = "6b2809a8003c4589a139"
+        const val PAYMENTS = "6b282ffb003c06c8ed83"
+        const val UNLOCKS = "6b28318a00078cd06ddd"
     }
 
     object Buckets {
-        const val PHOTOS = "photos_bucket"
+        const val PHOTOS = "6b28037a003b99fac184"
         const val PROOFS = "payment_proofs_bucket"
     }
 
