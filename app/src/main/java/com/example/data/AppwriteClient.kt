@@ -375,12 +375,21 @@ class AppwriteClient(
             .put("async", false)
             .put("path", "/")
             .put("method", "POST")
+            .put("headers", JSONObject().put("content-type", "application/json"))
 
-        val execJson = executeJson(
-            method = "POST",
-            path = "/functions/$encodedFn/executions",
-            body = body
-        )
+        val execJson = try {
+            executeJson(
+                method = "POST",
+                path = "/functions/$encodedFn/executions",
+                body = body
+            )
+        } catch (e: AppwriteException) {
+            throw AppwriteException(
+                message = "${e.message} (fn: $functionId)",
+                statusCode = e.statusCode
+            )
+        }
+        val execStatus = execJson.optString("status", "")
         val statusCode = execJson.optInt("responseStatusCode", 200)
         val responseBodyRaw = execJson.optString("responseBody", "")
         val parsedBody = try {
@@ -388,10 +397,12 @@ class AppwriteClient(
         } catch (_: Exception) {
             JSONObject()
         }
-        if (statusCode >= 400 || parsedBody.has("error")) {
+        if (execStatus.equals("failed", ignoreCase = true) || statusCode >= 400 || parsedBody.has("error")) {
             val errorMsg = parsedBody.optString("error")
+                .ifBlank { parsedBody.optString("message") }
+                .ifBlank { execJson.optString("errors") }
                 .ifBlank { "Function execution failed ($statusCode)." }
-            throw AppwriteException(errorMsg, statusCode)
+            throw AppwriteException(errorMsg, if (statusCode >= 400) statusCode else 500)
         }
         return parsedBody
     }
