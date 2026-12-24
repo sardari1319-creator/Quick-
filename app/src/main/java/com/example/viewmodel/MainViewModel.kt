@@ -9,6 +9,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.AppSettings
 import com.example.data.AppwriteClient
 import com.example.data.AppwriteException
+import com.example.data.BackendConfig
+import com.example.data.BackendConfigStore
 import com.example.data.PaymentRequest
 import com.example.data.PhotoItem
 import com.example.data.PhotoLocationRepository
@@ -48,12 +50,14 @@ sealed interface SessionState {
 data class MainUiState(
     val session: SessionState = SessionState.Checking,
     val settings: AppSettings = AppSettings(),
+    val backendConfig: BackendConfig = BackendConfig(),
     val loginMessage: StatusFeedback? = StatusFeedback("Checking saved login session…", false),
     val isLoggingIn: Boolean = false,
     val isRefreshing: Boolean = false,
     val isTestingConnection: Boolean = false,
     val isVerifyingSession: Boolean = false,
     val settingsFeedback: StatusFeedback? = null,
+    val backendConfigFeedback: StatusFeedback? = null,
     val adminTab: AdminTab = AdminTab.USERS,
     val userTab: UserTab = UserTab.PHOTOS,
     val adminPaymentFilter: PaymentFilter = PaymentFilter.ALL,
@@ -89,10 +93,21 @@ data class MainUiState(
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val sessionStore = SessionStore(application)
     private val settingsStore = SettingsStore(application)
-    private val appwriteClient = AppwriteClient(sessionStore)
-    private val repository = PhotoLocationRepository(application, appwriteClient, sessionStore)
+    private val backendConfigStore = BackendConfigStore(application)
+    private val appwriteClient = AppwriteClient(sessionStore, backendConfigStore)
+    private val repository = PhotoLocationRepository(
+        application,
+        appwriteClient,
+        sessionStore,
+        backendConfigStore
+    )
 
-    private val _uiState = MutableStateFlow(MainUiState(settings = settingsStore.load()))
+    private val _uiState = MutableStateFlow(
+        MainUiState(
+            settings = settingsStore.load(),
+            backendConfig = backendConfigStore.get()
+        )
+    )
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
     val imageOkHttpClient: OkHttpClient
@@ -259,6 +274,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.value = MainUiState(
                         session = SessionState.LoggedOut,
                         settings = _uiState.value.settings,
+                        backendConfig = _uiState.value.backendConfig,
                         loginMessage = StatusFeedback(
                             e.message,
                             true
@@ -283,6 +299,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.value = MainUiState(
                 session = SessionState.LoggedOut,
                 settings = _uiState.value.settings,
+                backendConfig = _uiState.value.backendConfig,
                 loginMessage = StatusFeedback("You are logged out.", false)
             )
         }
@@ -320,6 +337,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.value = MainUiState(
                         session = SessionState.LoggedOut,
                         settings = _uiState.value.settings,
+                        backendConfig = _uiState.value.backendConfig,
                         loginMessage = StatusFeedback("Session expired. Please sign in again.", true)
                     )
                 } else {
@@ -345,20 +363,179 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun testConnection() {
+        testBackendConfig(
+            endpoint = _uiState.value.backendConfig.endpoint,
+            projectId = _uiState.value.backendConfig.projectId,
+            apiKey = _uiState.value.backendConfig.apiKey,
+            forModal = false
+        )
+    }
+
+    fun testBackendConfig(
+        endpoint: String,
+        projectId: String,
+        apiKey: String,
+        forModal: Boolean = true
+    ) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isTestingConnection = true, settingsFeedback = null) }
-            val ok = repository.testBackendConnection()
+            _uiState.update {
+                it.copy(
+                    isTestingConnection = true,
+                    settingsFeedback = if (forModal) it.settingsFeedback else null,
+                    backendConfigFeedback = if (forModal) null else it.backendConfigFeedback
+                )
+            }
+            val draft = BackendConfig.validate(endpoint, projectId, apiKey)
+            val result = draft.fold(
+                onSuccess = { repository.testBackendConnection(it) },
+                onFailure = { Result.failure(it) }
+            )
+            val feedback = result.fold(
+                onSuccess = { msg -> StatusFeedback(msg, false) },
+                onFailure = { err ->
+                    StatusFeedback(
+                        err.message ?: "Cannot reach Appwrite. Check your Endpoint, Project ID, and internet connection.",
+                        true
+                    )
+                }
+            )
             _uiState.update {
                 it.copy(
                     isTestingConnection = false,
-                    settingsFeedback = if (ok) {
-                        StatusFeedback("Connected to Appwrite backend successfully.", false)
-                    } else {
-                        StatusFeedback("Cannot reach Appwrite. Check your internet connection.", true)
-                    }
+                    settingsFeedback = if (forModal) it.settingsFeedback else feedback,
+                    backendConfigFeedback = if (forModal) feedback else it.backendConfigFeedback
                 )
             }
         }
+    }
+
+    fun saveBackendConfig(
+        endpoint: String,
+        projectId: String,
+        apiKey: String,
+        onSuccess: (sessionCleared: Boolean) -> Unit = {}
+    ) {
+        val validated = BackendConfig.validate(endpoint, projectId, apiKey).getOrElse { err ->
+            _uiState.update {
+                it.copy(
+                    backendConfigFeedback = StatusFeedback(
+                        err.message ?: "Invalid Appwrite configuration.",
+                        true
+                    )
+                )
+            }
+            return
+        }
+
+        val previous = _uiState.value.backendConfig
+        val serverChanged = !previous.endpoint.equals(validated.endpoint, ignoreCase = true) ||
+            previous.projectId != validated.projectId
+        val wasAuthenticated = _uiState.value.session is SessionState.Authenticated
+
+        try {
+            repository.saveBackendConfig(validated)
+        } catch (e: Exception) {
+            _uiState.update {
+                it.copy(
+                    backendConfigFeedback = StatusFeedback(
+                        e.message ?: "Failed to encrypt and save configuration.",
+                        true
+                    )
+                )
+            }
+            return
+        }
+
+        if (serverChanged && wasAuthenticated) {
+            stopPolling()
+            repository.clearLocalSession()
+            _uiState.value = MainUiState(
+                session = SessionState.LoggedOut,
+                settings = _uiState.value.settings,
+                backendConfig = validated,
+                loginMessage = StatusFeedback(
+                    "Appwrite server updated to ${validated.host}. Please sign in again.",
+                    false
+                )
+            )
+            onSuccess(true)
+        } else {
+            val msg = if (validated.hasApiKey) {
+                "Appwrite settings saved. API key encrypted on device."
+            } else {
+                "Appwrite settings saved."
+            }
+            _uiState.update {
+                it.copy(
+                    backendConfig = validated,
+                    backendConfigFeedback = StatusFeedback(msg, false),
+                    settingsFeedback = if (wasAuthenticated) StatusFeedback(msg, false) else it.settingsFeedback,
+                    loginMessage = if (!wasAuthenticated) StatusFeedback(msg, false) else it.loginMessage
+                )
+            }
+            onSuccess(false)
+        }
+    }
+
+    fun clearBackendApiKey() {
+        repository.clearBackendApiKey()
+        val updated = repository.getBackendConfig()
+        _uiState.update {
+            it.copy(
+                backendConfig = updated,
+                backendConfigFeedback = StatusFeedback("Stored API key removed from device.", false),
+                settingsFeedback = if (it.session is SessionState.Authenticated) {
+                    StatusFeedback("Stored API key removed from device.", false)
+                } else {
+                    it.settingsFeedback
+                }
+            )
+        }
+    }
+
+    fun resetBackendConfig(onReset: (sessionCleared: Boolean) -> Unit = {}) {
+        val previous = _uiState.value.backendConfig
+        val wasAuthenticated = _uiState.value.session is SessionState.Authenticated
+        val defaults = repository.resetBackendConfig()
+        val serverChanged = !previous.endpoint.equals(defaults.endpoint, ignoreCase = true) ||
+            previous.projectId != defaults.projectId
+
+        if (serverChanged && wasAuthenticated) {
+            stopPolling()
+            repository.clearLocalSession()
+            _uiState.value = MainUiState(
+                session = SessionState.LoggedOut,
+                settings = _uiState.value.settings,
+                backendConfig = defaults,
+                loginMessage = StatusFeedback(
+                    "Appwrite settings reset to defaults. Please sign in again.",
+                    false
+                )
+            )
+            onReset(true)
+        } else {
+            _uiState.update {
+                it.copy(
+                    backendConfig = defaults,
+                    backendConfigFeedback = StatusFeedback("Reset to default Appwrite settings.", false),
+                    settingsFeedback = if (wasAuthenticated) {
+                        StatusFeedback("Reset to default Appwrite settings.", false)
+                    } else {
+                        it.settingsFeedback
+                    },
+                    loginMessage = if (!wasAuthenticated) {
+                        StatusFeedback("Reset to default Appwrite settings.", false)
+                    } else {
+                        it.loginMessage
+                    }
+                )
+            }
+            onReset(false)
+        }
+    }
+
+    fun clearBackendConfigFeedback() {
+        _uiState.update { it.copy(backendConfigFeedback = null) }
     }
 
     fun showSettingsFeedback(message: String, isError: Boolean = false) {

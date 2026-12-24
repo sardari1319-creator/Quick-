@@ -75,15 +75,35 @@ class MainActivity : ComponentActivity() {
                             isCheckingSession = true,
                             isLoggingIn = false,
                             initialKeepSignedIn = state.settings.keepSignedIn,
+                            backendConfig = state.backendConfig,
+                            isTestingConnection = state.isTestingConnection,
                             feedback = state.loginMessage,
-                            onLogin = viewModel::login
+                            backendConfigFeedback = state.backendConfigFeedback,
+                            onLogin = viewModel::login,
+                            onTestBackendConfig = { endpoint, projectId, apiKey ->
+                                viewModel.testBackendConfig(endpoint, projectId, apiKey, forModal = true)
+                            },
+                            onSaveBackendConfig = viewModel::saveBackendConfig,
+                            onClearBackendApiKey = viewModel::clearBackendApiKey,
+                            onResetBackendConfig = viewModel::resetBackendConfig,
+                            onDismissBackendConfigFeedback = viewModel::clearBackendConfigFeedback
                         )
                         is SessionState.LoggedOut -> LoginScreen(
                             isCheckingSession = false,
                             isLoggingIn = state.isLoggingIn,
                             initialKeepSignedIn = state.settings.keepSignedIn,
+                            backendConfig = state.backendConfig,
+                            isTestingConnection = state.isTestingConnection,
                             feedback = state.loginMessage,
-                            onLogin = viewModel::login
+                            backendConfigFeedback = state.backendConfigFeedback,
+                            onLogin = viewModel::login,
+                            onTestBackendConfig = { endpoint, projectId, apiKey ->
+                                viewModel.testBackendConfig(endpoint, projectId, apiKey, forModal = true)
+                            },
+                            onSaveBackendConfig = viewModel::saveBackendConfig,
+                            onClearBackendApiKey = viewModel::clearBackendApiKey,
+                            onResetBackendConfig = viewModel::resetBackendConfig,
+                            onDismissBackendConfigFeedback = viewModel::clearBackendConfigFeedback
                         )
                         is SessionState.Authenticated -> {
                             if (session.account.isAdmin) {
@@ -104,6 +124,13 @@ class MainActivity : ComponentActivity() {
                                     onUpdateSettings = viewModel::updateSettings,
                                     onVerifySession = viewModel::verifySessionNow,
                                     onTestConnection = viewModel::testConnection,
+                                    onTestBackendConfig = { endpoint, projectId, apiKey ->
+                                        viewModel.testBackendConfig(endpoint, projectId, apiKey, forModal = true)
+                                    },
+                                    onSaveBackendConfig = viewModel::saveBackendConfig,
+                                    onClearBackendApiKey = viewModel::clearBackendApiKey,
+                                    onResetBackendConfig = viewModel::resetBackendConfig,
+                                    onDismissBackendConfigFeedback = viewModel::clearBackendConfigFeedback,
                                     onShowSettingsFeedback = viewModel::showSettingsFeedback,
                                     onLogout = viewModel::logout
                                 )
@@ -119,6 +146,13 @@ class MainActivity : ComponentActivity() {
                                     onUpdateSettings = viewModel::updateSettings,
                                     onVerifySession = viewModel::verifySessionNow,
                                     onTestConnection = viewModel::testConnection,
+                                    onTestBackendConfig = { endpoint, projectId, apiKey ->
+                                        viewModel.testBackendConfig(endpoint, projectId, apiKey, forModal = true)
+                                    },
+                                    onSaveBackendConfig = viewModel::saveBackendConfig,
+                                    onClearBackendApiKey = viewModel::clearBackendApiKey,
+                                    onResetBackendConfig = viewModel::resetBackendConfig,
+                                    onDismissBackendConfigFeedback = viewModel::clearBackendConfigFeedback,
                                     onShowSettingsFeedback = viewModel::showSettingsFeedback,
                                     onLogout = viewModel::logout
                                 )

@@ -11,7 +11,8 @@ import org.json.JSONObject
 class PhotoLocationRepository(
     context: Context,
     private val client: AppwriteClient,
-    private val sessionStore: SessionStore
+    private val sessionStore: SessionStore,
+    private val backendConfigStore: BackendConfigStore
 ) {
     private val appContext = context.applicationContext
 
@@ -63,16 +64,20 @@ class PhotoLocationRepository(
         return account
     }
 
-    suspend fun testBackendConnection(): Boolean {
-        return try {
-            client.listPhotos(1)
-            true
-        } catch (e: AppwriteException) {
-            // Even a 401 proves the Appwrite backend is reachable.
-            e.statusCode in listOf(401, 403)
-        } catch (_: Exception) {
-            false
-        }
+    fun getBackendConfig(): BackendConfig = backendConfigStore.get()
+
+    fun saveBackendConfig(config: BackendConfig) {
+        backendConfigStore.save(config)
+    }
+
+    fun clearBackendApiKey() {
+        backendConfigStore.clearApiKey()
+    }
+
+    fun resetBackendConfig(): BackendConfig = backendConfigStore.reset()
+
+    suspend fun testBackendConnection(overrideConfig: BackendConfig? = null): Result<String> {
+        return client.testConnection(overrideConfig ?: backendConfigStore.get())
     }
 
     suspend fun logout() {

@@ -68,8 +68,10 @@ import coil.annotation.ExperimentalCoilApi
 import com.example.BuildConfig
 import com.example.data.AppSettings
 import com.example.data.AppwriteConfig
+import com.example.data.BackendConfig
 import com.example.data.SettingsStore
 import com.example.data.UserAccount
+import com.example.ui.components.BackendConfigDialog
 import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.FeedbackBanner
 import com.example.ui.components.GlassCard
@@ -77,24 +79,33 @@ import com.example.ui.components.StatusPill
 import com.example.ui.theme.AppTheme
 import com.example.ui.theme.JetBrainsMono
 import com.example.viewmodel.StatusFeedback
+import androidx.compose.material.icons.rounded.Tune
 
 @OptIn(ExperimentalCoilApi::class)
 @Composable
 fun SettingsScreen(
     account: UserAccount,
     settings: AppSettings,
+    backendConfig: BackendConfig,
     isVerifyingSession: Boolean,
     isTestingConnection: Boolean,
     feedback: StatusFeedback?,
+    backendConfigFeedback: StatusFeedback?,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onVerifySession: () -> Unit,
     onTestConnection: () -> Unit,
+    onTestBackendConfig: (endpoint: String, projectId: String, apiKey: String) -> Unit,
+    onSaveBackendConfig: (endpoint: String, projectId: String, apiKey: String, onSaved: (Boolean) -> Unit) -> Unit,
+    onClearBackendApiKey: () -> Unit,
+    onResetBackendConfig: (onResetDone: (Boolean) -> Unit) -> Unit,
+    onDismissBackendConfigFeedback: () -> Unit,
     onShowFeedback: (String, Boolean) -> Unit,
     onLogout: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     var showLogoutDialog by remember { mutableStateOf(false) }
+    var showBackendConfigDialog by remember { mutableStateOf(false) }
 
     if (showLogoutDialog) {
         ConfirmActionDialog(
@@ -107,6 +118,23 @@ fun SettingsScreen(
                 onLogout()
             },
             onDismiss = { showLogoutDialog = false }
+        )
+    }
+
+    if (showBackendConfigDialog && account.isAdmin) {
+        BackendConfigDialog(
+            currentConfig = backendConfig,
+            isAuthenticated = true,
+            isTestingConnection = isTestingConnection,
+            feedback = backendConfigFeedback,
+            onTestConnection = onTestBackendConfig,
+            onSave = onSaveBackendConfig,
+            onClearApiKey = onClearBackendApiKey,
+            onReset = onResetBackendConfig,
+            onDismiss = {
+                showBackendConfigDialog = false
+                onDismissBackendConfigFeedback()
+            }
         )
     }
 
@@ -457,9 +485,43 @@ fun SettingsScreen(
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 InfoKeyValueRow(label = "Version", value = BuildConfig.VERSION_NAME)
-                InfoKeyValueRow(label = "Server", value = AppwriteConfig.ALLOWED_HOST)
+                InfoKeyValueRow(label = "Endpoint", value = backendConfig.endpoint)
+                InfoKeyValueRow(label = "Project ID", value = backendConfig.projectId)
                 InfoKeyValueRow(label = "Database", value = AppwriteConfig.DATABASE_ID)
+                if (account.isAdmin) {
+                    InfoKeyValueRow(
+                        label = "API Key",
+                        value = if (backendConfig.hasApiKey) "${backendConfig.maskedApiKey} (Encrypted)" else "Not set"
+                    )
+                }
                 Spacer(modifier = Modifier.height(12.dp))
+                if (account.isAdmin) {
+                    Button(
+                        onClick = {
+                            onDismissBackendConfigFeedback()
+                            showBackendConfigDialog = true
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+                            contentColor = MaterialTheme.colorScheme.primary
+                        ),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("settings_configure_backend_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Configure Endpoint, Project ID & API Key")
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
                 OutlinedButton(
                     onClick = onTestConnection,
                     enabled = !isTestingConnection,

@@ -15,14 +15,17 @@ import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
 
 class AppwriteClient(
-    private val sessionStore: SessionStore
+    private val sessionStore: SessionStore,
+    private val backendConfigStore: BackendConfigStore
 ) {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val secureRandom = SecureRandom()
 
-    private fun isAppwriteHost(host: String): Boolean {
-        return host.equals(AppwriteConfig.ALLOWED_HOST, ignoreCase = true) ||
-            host.endsWith(".${AppwriteConfig.ALLOWED_HOST}", ignoreCase = true)
+    private fun isAppwriteHost(host: String, configuredHost: String): Boolean {
+        if (host.equals(configuredHost, ignoreCase = true)) return true
+        val isCloudConfigured = configuredHost.equals(AppwriteConfig.ALLOWED_HOST, ignoreCase = true) ||
+            configuredHost.endsWith(".${AppwriteConfig.ALLOWED_HOST}", ignoreCase = true)
+        return isCloudConfigured && host.endsWith(".${AppwriteConfig.ALLOWED_HOST}", ignoreCase = true)
     }
 
     val okHttpClient: OkHttpClient = OkHttpClient.Builder()
@@ -31,7 +34,8 @@ class AppwriteClient(
         .writeTimeout(45, TimeUnit.SECONDS)
         .addInterceptor { chain ->
             val original = chain.request()
-            val isAppwrite = original.url.scheme == "https" && isAppwriteHost(original.url.host)
+            val config = backendConfigStore.get()
+            val isAppwrite = original.url.scheme == "https" && isAppwriteHost(original.url.host, config.host)
 
             if (!isAppwrite) {
                 return@addInterceptor chain.proceed(original)
@@ -41,8 +45,11 @@ class AppwriteClient(
                 original.url.encodedPath.endsWith("/account/sessions/email")
 
             val builder = original.newBuilder()
-                .header("X-Appwrite-Project", AppwriteConfig.PROJECT_ID)
                 .header("X-Appwrite-Response-Format", AppwriteConfig.RESPONSE_FORMAT)
+
+            if (original.header("X-Appwrite-Project").isNullOrBlank()) {
+                builder.header("X-Appwrite-Project", config.projectId)
+            }
 
             if (!isCreateSession) {
                 val fallbackJson = sessionStore.getFallbackCookie()
@@ -147,13 +154,15 @@ class AppwriteClient(
     }
 
     fun getFileViewUrl(bucketId: String, fileId: String): String {
+        val config = backendConfigStore.get()
         val encodedBucket = URLEncoder.encode(bucketId, "UTF-8")
         val encodedFile = URLEncoder.encode(fileId, "UTF-8")
-        val encodedProject = URLEncoder.encode(AppwriteConfig.PROJECT_ID, "UTF-8")
-        return "${AppwriteConfig.ENDPOINT}/storage/buckets/$encodedBucket/files/$encodedFile/view?project=$encodedProject"
+        val encodedProject = URLEncoder.encode(config.projectId, "UTF-8")
+        return "${config.endpoint}/storage/buckets/$encodedBucket/files/$encodedFile/view?project=$encodedProject"
     }
 
     suspend fun createEmailSession(email: String, password: String) {
+        val config = backendConfigStore.get()
         // Clear any stale saved session so Appwrite never blocks login with "session is active".
         sessionStore.clear()
         val payload = JSONObject()
@@ -168,7 +177,7 @@ class AppwriteClient(
         if (!hasSavedSession()) {
             val secret = sessionJson.optString("secret")
             if (secret.isNotBlank()) {
-                val cookieName = "a_session_${AppwriteConfig.PROJECT_ID}"
+                val cookieName = "a_session_${config.projectId}"
                 val obj = JSONObject().put(cookieName, secret)
                 sessionStore.saveFallbackCookie(obj.toString())
             }
@@ -351,8 +360,9 @@ class AppwriteClient(
             )
             .build()
 
+        val config = backendConfigStore.get()
         val request = Request.Builder()
-            .url("${AppwriteConfig.ENDPOINT}/storage/buckets/$encodedBucket/files")
+            .url("${config.endpoint}/storage/buckets/$encodedBucket/files")
             .post(multipart)
             .build()
 
@@ -417,13 +427,77 @@ class AppwriteClient(
         return parsedBody
     }
 
+    suspend fun testConnection(config: BackendConfig): Result<String> = withContext(Dispatchers.IO) {
+        val validated = BackendConfig.validate(config.endpoint, config.projectId, config.apiKey)
+            .getOrElse { return@withContext Result.failure(it) }
+
+        val photosUrl = "${validated.endpoint}/databases/${AppwriteConfig.DATABASE_ID}/collections/${AppwriteConfig.Collections.PHOTOS}/documents"
+            .toHttpUrlOrNull()
+            ?: return@withContext Result.failure(IllegalArgumentException("Invalid Appwrite endpoint URL."))
+        val healthClient = OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .build()
+
+        try {
+            val request = Request.Builder()
+                .url(photosUrl.newBuilder().addQueryParameter("queries[]", buildLimitQuery(1)).build())
+                .header("X-Appwrite-Project", validated.projectId)
+                .header("X-Appwrite-Response-Format", AppwriteConfig.RESPONSE_FORMAT)
+                .get()
+                .build()
+
+            val baseOk = healthClient.newCall(request).execute().use { response ->
+                response.isSuccessful || response.code in listOf(401, 403, 404)
+            }
+            if (!baseOk) {
+                return@withContext Result.failure(
+                    AppwriteException("Server responded unexpectedly. Check your Endpoint and Project ID.")
+                )
+            }
+
+            if (validated.hasApiKey) {
+                val usersUrl = "${validated.endpoint}/users"
+                    .toHttpUrlOrNull()
+                    ?: return@withContext Result.failure(IllegalArgumentException("Invalid Appwrite endpoint URL."))
+                val keyRequest = Request.Builder()
+                    .url(usersUrl.newBuilder().addQueryParameter("queries[]", buildLimitQuery(1)).build())
+                    .header("X-Appwrite-Project", validated.projectId)
+                    .header("X-Appwrite-Response-Format", AppwriteConfig.RESPONSE_FORMAT)
+                    .header("X-Appwrite-Key", validated.apiKey)
+                    .get()
+                    .build()
+
+                healthClient.newCall(keyRequest).execute().use { keyResponse ->
+                    val raw = keyResponse.body?.string().orEmpty()
+                    if (keyResponse.isSuccessful) {
+                        return@withContext Result.success(
+                            "Connected to ${validated.host} and API key verified."
+                        )
+                    } else {
+                        val msg = extractErrorMessage(raw, "API key rejected (${keyResponse.code}).")
+                        return@withContext Result.failure(
+                            AppwriteException("Server reachable, but API key check failed: $msg", keyResponse.code)
+                        )
+                    }
+                }
+            }
+
+            Result.success("Connected to ${validated.host} (Project: ${validated.projectId}).")
+        } catch (e: Exception) {
+            Result.failure(AppwriteException(e.message ?: "Cannot reach ${validated.host}."))
+        }
+    }
+
     private suspend fun executeJson(
         method: String,
         path: String,
         body: JSONObject? = null,
-        queries: List<String> = emptyList()
+        queries: List<String> = emptyList(),
+        useApiKey: Boolean = false
     ): JSONObject = withContext(Dispatchers.IO) {
-        val baseUrl = "${AppwriteConfig.ENDPOINT}$path".toHttpUrlOrNull()
+        val config = backendConfigStore.get()
+        val baseUrl = "${config.endpoint}$path".toHttpUrlOrNull()
             ?: throw AppwriteException("Invalid Appwrite endpoint URL.")
 
         val urlBuilder = baseUrl.newBuilder()
@@ -432,6 +506,9 @@ class AppwriteClient(
         }
 
         val requestBuilder = Request.Builder().url(urlBuilder.build())
+        if (useApiKey && config.hasApiKey && isAppwriteHost(baseUrl.host, config.host) && baseUrl.scheme == "https") {
+            requestBuilder.header("X-Appwrite-Key", config.apiKey)
+        }
         when (method.uppercase()) {
             "GET" -> requestBuilder.get()
             "DELETE" -> requestBuilder.delete()

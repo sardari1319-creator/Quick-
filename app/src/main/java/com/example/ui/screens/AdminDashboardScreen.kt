@@ -109,6 +109,11 @@ fun AdminDashboardScreen(
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onVerifySession: () -> Unit,
     onTestConnection: () -> Unit,
+    onTestBackendConfig: (endpoint: String, projectId: String, apiKey: String) -> Unit,
+    onSaveBackendConfig: (endpoint: String, projectId: String, apiKey: String, onSaved: (Boolean) -> Unit) -> Unit,
+    onClearBackendApiKey: () -> Unit,
+    onResetBackendConfig: (onResetDone: (Boolean) -> Unit) -> Unit,
+    onDismissBackendConfigFeedback: () -> Unit,
     onShowSettingsFeedback: (String, Boolean) -> Unit,
     onLogout: () -> Unit
 ) {
@@ -303,12 +308,19 @@ fun AdminDashboardScreen(
                                     AdminTab.SETTINGS -> SettingsScreen(
                                         account = account,
                                         settings = state.settings,
+                                        backendConfig = state.backendConfig,
                                         isVerifyingSession = state.isVerifyingSession,
                                         isTestingConnection = state.isTestingConnection,
                                         feedback = state.settingsFeedback,
+                                        backendConfigFeedback = state.backendConfigFeedback,
                                         onUpdateSettings = onUpdateSettings,
                                         onVerifySession = onVerifySession,
                                         onTestConnection = onTestConnection,
+                                        onTestBackendConfig = onTestBackendConfig,
+                                        onSaveBackendConfig = onSaveBackendConfig,
+                                        onClearBackendApiKey = onClearBackendApiKey,
+                                        onResetBackendConfig = onResetBackendConfig,
+                                        onDismissBackendConfigFeedback = onDismissBackendConfigFeedback,
                                         onShowFeedback = onShowSettingsFeedback,
                                         onLogout = onLogout,
                                         modifier = Modifier.fillMaxSize()
