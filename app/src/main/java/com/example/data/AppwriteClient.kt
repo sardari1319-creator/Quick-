@@ -225,6 +225,16 @@ class AppwriteClient(
         return parseDocuments(json, ::parseUserProfile)
     }
 
+    suspend fun updateUserActive(uid: String, active: Boolean) {
+        val encodedId = URLEncoder.encode(uid, "UTF-8")
+        val body = JSONObject().put("data", JSONObject().put("active", active))
+        executeJson(
+            method = "PATCH",
+            path = "/databases/${AppwriteConfig.DATABASE_ID}/collections/${AppwriteConfig.Collections.USERS}/documents/$encodedId",
+            body = body
+        )
+    }
+
     suspend fun listPhotos(limit: Int = 100): List<PhotoItem> {
         val queries = listOf(buildLimitQuery(limit))
         val json = executeJson(

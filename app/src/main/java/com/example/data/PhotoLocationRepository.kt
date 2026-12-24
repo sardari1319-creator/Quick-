@@ -114,7 +114,15 @@ class PhotoLocationRepository(
         val payload = JSONObject()
             .put("uid", uid)
             .put("active", active)
-        client.executeFunction(AppwriteConfig.Functions.ADMIN_SET_USER_STATUS, payload)
+        try {
+            client.executeFunction(AppwriteConfig.Functions.ADMIN_SET_USER_STATUS, payload)
+        } catch (e: AppwriteException) {
+            if (e.statusCode == 404) {
+                client.updateUserActive(uid, active)
+            } else {
+                throw e
+            }
+        }
     }
 
     suspend fun deleteUser(uid: String) {
