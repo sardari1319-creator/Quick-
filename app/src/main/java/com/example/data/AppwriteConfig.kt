@@ -20,10 +20,10 @@ object AppwriteConfig {
     }
 
     object Functions {
-        const val ADMIN_CREATE_USER = "adminCreateUser"
+        const val ADMIN_CREATE_USER = "6b2c621a001f6c246fef"
         const val ADMIN_SET_USER_STATUS = "adminSetUserStatus"
         const val ADMIN_DELETE_USER = "adminDeleteUser"
-        const val ADMIN_APPROVE_PAYMENT = "adminApprovePayment"
+        const val ADMIN_APPROVE_PAYMENT = "6b2c643f000216a126e3"
         const val ADMIN_REJECT_PAYMENT = "adminRejectPayment"
     }
 
