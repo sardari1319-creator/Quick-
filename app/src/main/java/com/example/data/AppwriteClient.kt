@@ -43,6 +43,7 @@ class AppwriteClient(
 
             val isCreateSession = original.method.equals("POST", ignoreCase = true) &&
                 original.url.encodedPath.endsWith("/account/sessions/email")
+            val hasApiKeyHeader = !original.header("X-Appwrite-Key").isNullOrBlank()
 
             val builder = original.newBuilder()
                 .header("X-Appwrite-Response-Format", AppwriteConfig.RESPONSE_FORMAT)
@@ -51,7 +52,7 @@ class AppwriteClient(
                 builder.header("X-Appwrite-Project", config.projectId)
             }
 
-            if (!isCreateSession) {
+            if (!isCreateSession && !hasApiKeyHeader) {
                 val fallbackJson = sessionStore.getFallbackCookie()
                 if (!fallbackJson.isNullOrBlank()) {
                     builder.header("X-Fallback-Cookies", fallbackJson)
@@ -62,7 +63,9 @@ class AppwriteClient(
             }
 
             val response = chain.proceed(builder.build())
-            captureSessionCookies(response.header("X-Fallback-Cookies"), response.headers("Set-Cookie"))
+            if (!hasApiKeyHeader) {
+                captureSessionCookies(response.header("X-Fallback-Cookies"), response.headers("Set-Cookie"))
+            }
             response
         }
         .build()
@@ -234,14 +237,147 @@ class AppwriteClient(
         return parseDocuments(json, ::parseUserProfile)
     }
 
-    suspend fun updateUserActive(uid: String, active: Boolean) {
+    suspend fun updateUserActive(uid: String, active: Boolean, useApiKey: Boolean = false) {
         val encodedId = URLEncoder.encode(uid, "UTF-8")
         val body = JSONObject().put("data", JSONObject().put("active", active))
         executeJson(
             method = "PATCH",
             path = "/databases/${AppwriteConfig.DATABASE_ID}/collections/${AppwriteConfig.Collections.USERS}/documents/$encodedId",
-            body = body
+            body = body,
+            useApiKey = useApiKey
         )
+    }
+
+    suspend fun createUserWithApiKey(
+        name: String,
+        email: String,
+        password: String,
+        adminUserId: String
+    ): UserProfile {
+        val trimmedName = name.trim()
+        val normalizedEmail = email.trim().lowercase()
+        val createUserBody = JSONObject()
+            .put("userId", "unique()")
+            .put("email", normalizedEmail)
+            .put("password", password)
+            .put("name", trimmedName)
+
+        val createdUser = executeJson(
+            method = "POST",
+            path = "/users",
+            body = createUserBody,
+            useApiKey = true
+        )
+        val createdId = createdUser.optString("\$id")
+        if (createdId.isBlank()) {
+            throw AppwriteException("User created but server returned no User ID.")
+        }
+
+        val permissions = JSONArray()
+            .put("read(\"user:$createdId\")")
+        if (adminUserId.isNotBlank()) {
+            permissions
+                .put("read(\"user:$adminUserId\")")
+                .put("update(\"user:$adminUserId\")")
+                .put("delete(\"user:$adminUserId\")")
+        }
+
+        val docBody = JSONObject()
+            .put("documentId", createdId)
+            .put(
+                "data",
+                JSONObject()
+                    .put("name", trimmedName)
+                    .put("email", normalizedEmail)
+                    .put("active", true)
+            )
+            .put("permissions", permissions)
+
+        return try {
+            val doc = executeJson(
+                method = "POST",
+                path = "/databases/${AppwriteConfig.DATABASE_ID}/collections/${AppwriteConfig.Collections.USERS}/documents",
+                body = docBody,
+                useApiKey = true
+            )
+            parseUserProfile(doc)
+        } catch (e: Exception) {
+            try {
+                executeJson(
+                    method = "DELETE",
+                    path = "/users/${URLEncoder.encode(createdId, "UTF-8")}",
+                    useApiKey = true
+                )
+            } catch (_: Exception) {
+                // Best-effort rollback only.
+            }
+            throw e
+        }
+    }
+
+    suspend fun approvePaymentWithApiKey(paymentId: String, adminUserId: String) {
+        val encodedPaymentId = URLEncoder.encode(paymentId, "UTF-8")
+        val paymentDoc = executeJson(
+            method = "GET",
+            path = "/databases/${AppwriteConfig.DATABASE_ID}/collections/${AppwriteConfig.Collections.PAYMENTS}/documents/$encodedPaymentId",
+            useApiKey = true
+        )
+        val uid = paymentDoc.optString("uid")
+        val photoId = paymentDoc.optString("photoId")
+        if (uid.isBlank() || photoId.isBlank()) {
+            throw AppwriteException("Payment document is missing uid or photoId.")
+        }
+
+        executeJson(
+            method = "PATCH",
+            path = "/databases/${AppwriteConfig.DATABASE_ID}/collections/${AppwriteConfig.Collections.PAYMENTS}/documents/$encodedPaymentId",
+            body = JSONObject().put("data", JSONObject().put("status", "approved")),
+            useApiKey = true
+        )
+
+        val existing = executeJson(
+            method = "GET",
+            path = "/databases/${AppwriteConfig.DATABASE_ID}/collections/${AppwriteConfig.Collections.UNLOCKS}/documents",
+            queries = listOf(
+                buildEqualQuery("uid", uid),
+                buildEqualQuery("photoId", photoId),
+                buildLimitQuery(1)
+            ),
+            useApiKey = true
+        )
+        val docs = existing.optJSONArray("documents")
+        if (docs != null && docs.length() > 0) {
+            val unlockId = docs.getJSONObject(0).optString("\$id")
+            executeJson(
+                method = "PATCH",
+                path = "/databases/${AppwriteConfig.DATABASE_ID}/collections/${AppwriteConfig.Collections.UNLOCKS}/documents/${URLEncoder.encode(unlockId, "UTF-8")}",
+                body = JSONObject().put("data", JSONObject().put("unlocked", true)),
+                useApiKey = true
+            )
+        } else {
+            val permissions = JSONArray().put("read(\"user:$uid\")")
+            if (adminUserId.isNotBlank()) {
+                permissions
+                    .put("read(\"user:$adminUserId\")")
+                    .put("update(\"user:$adminUserId\")")
+                    .put("delete(\"user:$adminUserId\")")
+            }
+            executeJson(
+                method = "POST",
+                path = "/databases/${AppwriteConfig.DATABASE_ID}/collections/${AppwriteConfig.Collections.UNLOCKS}/documents",
+                body = JSONObject()
+                    .put("documentId", "unique()")
+                    .put(
+                        "data",
+                        JSONObject()
+                            .put("uid", uid)
+                            .put("photoId", photoId)
+                            .put("unlocked", true)
+                    )
+                    .put("permissions", permissions),
+                useApiKey = true
+            )
+        }
     }
 
     suspend fun listPhotos(limit: Int = 100): List<PhotoItem> {

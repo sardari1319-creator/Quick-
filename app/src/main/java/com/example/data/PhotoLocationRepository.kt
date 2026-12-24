@@ -107,12 +107,31 @@ class PhotoLocationRepository(
         }
     }
 
-    suspend fun createUser(name: String, email: String, password: String) {
+    suspend fun createUser(
+        name: String,
+        email: String,
+        password: String,
+        adminUserId: String = ""
+    ) {
+        if (backendConfigStore.get().hasApiKey) {
+            client.createUserWithApiKey(name, email, password, adminUserId)
+            return
+        }
         val payload = JSONObject()
             .put("name", name.trim())
             .put("email", email.trim())
             .put("password", password)
-        client.executeFunction(AppwriteConfig.Functions.ADMIN_CREATE_USER, payload)
+        try {
+            client.executeFunction(AppwriteConfig.Functions.ADMIN_CREATE_USER, payload)
+        } catch (e: AppwriteException) {
+            if (e.message.contains("unknown action", ignoreCase = true)) {
+                throw AppwriteException(
+                    "Cloud function returned \"Unknown action\". Update src/main.js in Appwrite or add a scoped API Key in Settings → App & Backend to create active users directly.",
+                    e.statusCode
+                )
+            }
+            throw e
+        }
     }
 
     suspend fun setUserStatus(uid: String, active: Boolean) {
@@ -122,8 +141,16 @@ class PhotoLocationRepository(
         try {
             client.executeFunction(AppwriteConfig.Functions.ADMIN_SET_USER_STATUS, payload)
         } catch (e: AppwriteException) {
-            if (e.statusCode == 404) {
-                client.updateUserActive(uid, active)
+            if (e.statusCode == 404 || e.message.contains("unknown action", ignoreCase = true)) {
+                try {
+                    client.updateUserActive(uid, active, useApiKey = false)
+                } catch (patchErr: AppwriteException) {
+                    if (backendConfigStore.get().hasApiKey && (patchErr.statusCode == 401 || patchErr.statusCode == 403)) {
+                        client.updateUserActive(uid, active, useApiKey = true)
+                    } else {
+                        throw patchErr
+                    }
+                }
             } else {
                 throw e
             }
@@ -193,9 +220,23 @@ class PhotoLocationRepository(
         )
     }
 
-    suspend fun approvePayment(paymentId: String) {
+    suspend fun approvePayment(paymentId: String, adminUserId: String = "") {
+        if (backendConfigStore.get().hasApiKey) {
+            client.approvePaymentWithApiKey(paymentId, adminUserId)
+            return
+        }
         val payload = JSONObject().put("paymentId", paymentId)
-        client.executeFunction(AppwriteConfig.Functions.ADMIN_APPROVE_PAYMENT, payload)
+        try {
+            client.executeFunction(AppwriteConfig.Functions.ADMIN_APPROVE_PAYMENT, payload)
+        } catch (e: AppwriteException) {
+            if (e.message.contains("unknown action", ignoreCase = true)) {
+                throw AppwriteException(
+                    "Cloud function returned \"Unknown action\". Update src/main.js in Appwrite or add a scoped API Key in Settings → App & Backend to approve payments directly.",
+                    e.statusCode
+                )
+            }
+            throw e
+        }
     }
 
     suspend fun rejectPayment(paymentId: String) {

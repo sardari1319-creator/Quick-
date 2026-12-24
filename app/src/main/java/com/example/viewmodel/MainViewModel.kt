@@ -684,10 +684,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
+        val adminUserId = (_uiState.value.session as? SessionState.Authenticated)?.account?.id.orEmpty()
         viewModelScope.launch {
             _uiState.update { it.copy(creatingUser = true, userFeedback = null) }
             try {
-                repository.createUser(name, trimmedEmail, password)
+                repository.createUser(name, trimmedEmail, password, adminUserId)
                 val updatedUsers = repository.fetchUsers()
                 _uiState.update {
                     it.copy(
@@ -818,11 +819,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun approvePayment(payment: PaymentRequest) {
+        val account = (_uiState.value.session as? SessionState.Authenticated)?.account
         viewModelScope.launch {
             _uiState.update { it.copy(mutatingPaymentIds = it.mutatingPaymentIds + payment.id) }
             try {
-                repository.approvePayment(payment.id)
-                val account = (_uiState.value.session as? SessionState.Authenticated)?.account
+                repository.approvePayment(payment.id, account?.id.orEmpty())
                 val updatedPayments = repository.fetchAllPayments()
                 val updatedPhotos = repository.fetchPhotos()
                 val updatedUnlocks = account?.let { repository.fetchUnlockedPhotoIds(it.id) }
