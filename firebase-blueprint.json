@@ -1,0 +1,178 @@
+{
+  "entities": {
+    "Admin": {
+      "title": "Admin",
+      "description": "Administrator user record granting elevated catalog, user-linking, and payment-approval access.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the administrator." },
+        "email": { "type": "string", "format": "email", "description": "Verified email of the administrator." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "email", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Customer profile created on Google Sign-In with a unique reference code for one-click admin linking.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID matching the document ID." },
+        "name": { "type": "string", "description": "Display name of the user." },
+        "email": { "type": "string", "format": "email", "description": "Email address of the user (PII, owner/admin only)." },
+        "referenceCode": { "type": "string", "description": "Unique shareable reference number (e.g. PL-A1B2C3)." },
+        "active": { "type": "boolean", "description": "Whether the admin has linked/approved this user to receive daily photos." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "name", "email", "referenceCode", "active", "createdAt", "updatedAt"]
+    },
+    "PaymentConfig": {
+      "title": "PaymentConfig",
+      "description": "Admin-configured Botim and e& money account details displayed to customers before screenshot upload.",
+      "type": "object",
+      "properties": {
+        "botimNumber": { "type": "string", "description": "Botim phone number or handle." },
+        "botimName": { "type": "string", "description": "Recipient name shown for Botim payments." },
+        "eMoneyNumber": { "type": "string", "description": "e& money phone number or handle." },
+        "eMoneyName": { "type": "string", "description": "Recipient name shown for e& money payments." },
+        "instructions": { "type": "string", "description": "Optional payment instructions for customers." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["botimNumber", "botimName", "eMoneyNumber", "eMoneyName", "instructions", "updatedAt"]
+    },
+    "PhotoListing": {
+      "title": "PhotoListing",
+      "description": "Publicly visible locked folder metadata for a location photo (no private image bytes or exact coordinates).",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "description": "Display title of the location photo folder." },
+        "area": { "type": "string", "description": "General area or city label." },
+        "priceAed": { "type": "number", "description": "Price in AED required to unlock this folder." },
+        "published": { "type": "boolean", "description": "Whether this listing is visible to linked users." },
+        "createdBy": { "type": "string", "description": "Admin UID who uploaded the listing." },
+        "photoCount": { "type": "integer", "description": "Total locked photos in folder." },
+        "videoCount": { "type": "integer", "description": "Total locked videos in folder." },
+        "audioCount": { "type": "integer", "description": "Total locked audio notes in folder." },
+        "hasLocation": { "type": "boolean", "description": "Whether exact location details are included." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["title", "area", "priceAed", "published", "createdBy", "createdAt", "updatedAt"]
+    },
+    "PhotoAsset": {
+      "title": "PhotoAsset",
+      "description": "Protected cover photo image data and full location details, accessible only to admins or users with an approved unlock.",
+      "type": "object",
+      "properties": {
+        "photoId": { "type": "string", "description": "Matching PhotoListing document ID." },
+        "imageBase64": { "type": "string", "description": "Compressed JPEG image encoded as Base64." },
+        "locationDetails": { "type": "string", "description": "Full location directions, landmark, or coordinates." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["photoId", "imageBase64", "locationDetails", "createdAt", "updatedAt"]
+    },
+    "FolderMediaItem": {
+      "title": "FolderMediaItem",
+      "description": "Additional locked media item (photo, video, or audio/voice note) inside a folder, stored free inside Firestore.",
+      "type": "object",
+      "properties": {
+        "photoId": { "type": "string" },
+        "type": { "type": "string", "enum": ["photo", "video", "audio"] },
+        "title": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "inlineBase64": { "type": "string" },
+        "chunkCount": { "type": "integer" },
+        "externalUrl": { "type": "string" },
+        "durationSec": { "type": "integer" },
+        "sizeBytes": { "type": "integer" },
+        "sortOrder": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["photoId", "type", "title", "mimeType", "inlineBase64", "chunkCount", "externalUrl", "durationSec", "sizeBytes", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "MediaChunk": {
+      "title": "MediaChunk",
+      "description": "Base64 slice for free chunked video/audio storage under Firestore free tier.",
+      "type": "object",
+      "properties": {
+        "index": { "type": "integer" },
+        "data": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["index", "data", "createdAt"]
+    },
+    "PaymentRequest": {
+      "title": "PaymentRequest",
+      "description": "Customer payment submission via Botim or e& money with screenshot proof awaiting admin approval.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Customer UID submitting payment proof." },
+        "userName": { "type": "string", "description": "Customer display name." },
+        "referenceCode": { "type": "string", "description": "Customer reference code." },
+        "photoId": { "type": "string", "description": "PhotoListing ID being unlocked." },
+        "photoTitle": { "type": "string", "description": "Snapshot of the photo folder title." },
+        "amountAed": { "type": "number", "description": "Payment amount in AED." },
+        "method": { "type": "string", "enum": ["botim", "emoney"], "description": "Payment method selected before screenshot upload." },
+        "proofBase64": { "type": "string", "description": "Compressed payment screenshot proof encoded as Base64." },
+        "note": { "type": "string", "description": "Optional customer transaction reference or note." },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"], "description": "Moderation state managed by admin." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "userName", "referenceCode", "photoId", "photoTitle", "amountAed", "method", "proofBase64", "note", "status", "createdAt", "updatedAt"]
+    },
+    "UnlockRecord": {
+      "title": "UnlockRecord",
+      "description": "Deterministic unlock grant with document ID {userId}_{photoId} written when admin approves payment.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "UID of the customer granted access." },
+        "photoId": { "type": "string", "description": "ID of the unlocked photo listing." },
+        "unlocked": { "type": "boolean", "description": "True when photo asset access is enabled." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "photoId", "unlocked", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/Admin" },
+      "description": "Administrator membership records."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Customer profiles with reference numbers and admin approval flag."
+    },
+    "/settings/{docId}": {
+      "schema": { "$ref": "#/entities/PaymentConfig" },
+      "description": "Singleton Botim and e& money payment details (settings/paymentConfig)."
+    },
+    "/photos/{photoId}": {
+      "schema": { "$ref": "#/entities/PhotoListing" },
+      "description": "Locked folder metadata and item counts visible to users."
+    },
+    "/photoAssets/{photoId}": {
+      "schema": { "$ref": "#/entities/PhotoAsset" },
+      "description": "Protected cover photo and exact location details gated by UnlockRecord."
+    },
+    "/photoAssets/{photoId}/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/FolderMediaItem" },
+      "description": "Protected extra photos, video, and audio inside a locked folder."
+    },
+    "/photoAssets/{photoId}/media/{mediaId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/MediaChunk" },
+      "description": "Protected Base64 slices for chunked video/audio playback."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentRequest" },
+      "description": "Customer Botim/e& money payment requests and screenshot proofs."
+    },
+    "/unlocks/{unlockId}": {
+      "schema": { "$ref": "#/entities/UnlockRecord" },
+      "description": "Deterministic {userId}_{photoId} unlock records controlled by admins."
+    }
+  }
+}

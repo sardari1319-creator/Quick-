@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -27,7 +29,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -37,7 +40,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -58,7 +60,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -68,9 +69,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import coil.compose.SubcomposeAsyncImage
 import com.example.R
-import com.example.data.AppwriteClient
+import com.example.data.ImageCodec
 import com.example.ui.theme.AccentBlueBright
 import com.example.ui.theme.AccentBlueDeep
 import com.example.ui.theme.AppTheme
@@ -82,14 +82,41 @@ import com.example.viewmodel.StatusFeedback
 import java.util.Locale
 
 fun formatAed(amount: Double): String {
-    return String.format(Locale.US, "AED %.2f", amount)
+    return if (amount % 1.0 == 0.0) {
+        String.format(Locale.US, "%.0f AED", amount)
+    } else {
+        String.format(Locale.US, "%.2f AED", amount)
+    }
+}
+
+fun copyToClipboard(context: Context, label: String, text: String) {
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+    cm.setPrimaryClip(ClipData.newPlainText(label, text))
+}
+
+fun sharePlainText(context: Context, subject: String, text: String) {
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, subject)
+        putExtra(Intent.EXTRA_TEXT, text)
+    }
+    try {
+        context.startActivity(Intent.createChooser(intent, subject))
+    } catch (_: Exception) {
+        // Ignore if no share target available.
+    }
+}
+
+fun extractFirstHttpsUrl(text: String): String? {
+    val regex = Regex("https://[^\\s]+", RegexOption.IGNORE_CASE)
+    return regex.find(text)?.value
 }
 
 fun openSafeExternalUrl(context: Context, url: String) {
-    if (!AppwriteClient.isSafeHttpsUrl(url)) return
+    val parsed = runCatching { Uri.parse(url.trim()) }.getOrNull() ?: return
+    if (parsed.scheme?.lowercase(Locale.US) != "https" || parsed.host.isNullOrBlank()) return
     try {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-            .addCategory(Intent.CATEGORY_BROWSABLE)
+        val intent = Intent(Intent.ACTION_VIEW, parsed).addCategory(Intent.CATEGORY_BROWSABLE)
         context.startActivity(intent)
     } catch (_: Exception) {
         // Ignore if no browser handler is available.
@@ -220,7 +247,7 @@ fun StatKpiCard(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        modifier = modifier.height(114.dp),
+        modifier = modifier.height(110.dp),
         shape = RoundedCornerShape(16.dp),
         color = Color.Transparent,
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
@@ -252,8 +279,8 @@ fun StatKpiCard(
                     text = value,
                     fontFamily = JetBrainsMono,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 20.sp,
-                    lineHeight = 24.sp,
+                    fontSize = 19.sp,
+                    lineHeight = 23.sp,
                     color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -414,6 +441,36 @@ fun EmptyVaultCard(
 }
 
 @Composable
+fun Base64PhotoView(
+    base64: String,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop
+) {
+    val bitmap = remember(base64) { ImageCodec.decodeBase64ToImageBitmap(base64) }
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap,
+            contentDescription = contentDescription,
+            contentScale = contentScale,
+            modifier = modifier
+        )
+    } else {
+        Box(
+            modifier = modifier.background(AppTheme.extended.inputSurface),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.BrokenImage,
+                contentDescription = contentDescription,
+                tint = AppTheme.extended.textMuted,
+                modifier = Modifier.size(32.dp)
+            )
+        }
+    }
+}
+
+@Composable
 fun ConfirmActionDialog(
     title: String,
     message: String,
@@ -460,14 +517,14 @@ fun ConfirmActionDialog(
 }
 
 @Composable
-fun FullscreenPhotoDialog(
+fun Base64FullscreenPhotoDialog(
     title: String,
-    imageUrl: String,
+    imageBase64: String,
     onDismiss: () -> Unit
 ) {
-    val context = LocalContext.current
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
+    val bitmap = remember(imageBase64) { ImageCodec.decodeBase64ToImageBitmap(imageBase64) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -478,45 +535,35 @@ fun FullscreenPhotoDialog(
                 .fillMaxSize()
                 .background(MidnightBgDeep.copy(alpha = 0.97f))
         ) {
-            SubcomposeAsyncImage(
-                model = imageUrl,
-                contentDescription = title,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(Unit) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            val newScale = (scale * zoom).coerceIn(1f, 4f)
-                            scale = newScale
-                            offset = if (newScale > 1f) {
-                                offset + pan
-                            } else {
-                                Offset.Zero
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap,
+                    contentDescription = title,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                val newScale = (scale * zoom).coerceIn(1f, 4f)
+                                scale = newScale
+                                offset = if (newScale > 1f) offset + pan else Offset.Zero
                             }
                         }
-                    }
-                    .graphicsLayer(
-                        scaleX = scale,
-                        scaleY = scale,
-                        translationX = offset.x,
-                        translationY = offset.y
-                    ),
-                loading = {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        androidx.compose.material3.CircularProgressIndicator(
-                            color = MaterialTheme.colorScheme.primary
+                        .graphicsLayer(
+                            scaleX = scale,
+                            scaleY = scale,
+                            translationX = offset.x,
+                            translationY = offset.y
                         )
-                    }
-                },
-                error = {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = "Could not load image preview.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                )
+            } else {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "Could not load image preview.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-            )
+            }
 
             Row(
                 modifier = Modifier
@@ -526,6 +573,20 @@ fun FullscreenPhotoDialog(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
+                Surface(shape = CircleShape, color = MidnightBgDeep.copy(alpha = 0.78f)) {
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("viewer_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(8.dp))
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MidnightBgDeep.copy(alpha = 0.72f),
@@ -542,34 +603,17 @@ fun FullscreenPhotoDialog(
                     )
                 }
                 Spacer(modifier = Modifier.width(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (AppwriteClient.isSafeHttpsUrl(imageUrl)) {
-                        Surface(shape = CircleShape, color = MidnightBgDeep.copy(alpha = 0.72f)) {
-                            IconButton(
-                                onClick = { openSafeExternalUrl(context, imageUrl) },
-                                modifier = Modifier.testTag("viewer_open_external_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                                    contentDescription = stringResource(R.string.cd_open_external),
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                    }
-                    Surface(shape = CircleShape, color = MidnightBgDeep.copy(alpha = 0.72f)) {
-                        IconButton(
-                            onClick = onDismiss,
-                            modifier = Modifier.testTag("viewer_close_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = stringResource(R.string.cd_close_dialog),
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                Surface(shape = CircleShape, color = MidnightBgDeep.copy(alpha = 0.78f)) {
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("viewer_close_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.cd_close_dialog),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
             }
