@@ -58,19 +58,13 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.R
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.runtime.remember
-import com.example.data.BackendConfig
 import com.example.ui.components.AppTextFieldColors
-import com.example.ui.components.BackendConfigDialog
 import com.example.ui.components.FeedbackBanner
 import com.example.ui.components.GlassCard
 import com.example.ui.components.GradientActionButton
 import com.example.ui.components.MidnightBackdrop
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.AppTheme
-import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.MidnightBgDeep
 import com.example.viewmodel.StatusFeedback
 
@@ -79,41 +73,15 @@ fun LoginScreen(
     isCheckingSession: Boolean,
     isLoggingIn: Boolean,
     initialKeepSignedIn: Boolean,
-    backendConfig: BackendConfig,
-    isTestingConnection: Boolean,
     feedback: StatusFeedback?,
-    backendConfigFeedback: StatusFeedback?,
-    onLogin: (email: String, password: String, keepSignedIn: Boolean) -> Unit,
-    onTestBackendConfig: (endpoint: String, projectId: String, apiKey: String) -> Unit,
-    onSaveBackendConfig: (endpoint: String, projectId: String, apiKey: String, onSaved: (Boolean) -> Unit) -> Unit,
-    onClearBackendApiKey: () -> Unit,
-    onResetBackendConfig: (onResetDone: (Boolean) -> Unit) -> Unit,
-    onDismissBackendConfigFeedback: () -> Unit
+    onLogin: (email: String, password: String, keepSignedIn: Boolean) -> Unit
 ) {
     var email by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
     var keepSignedIn by rememberSaveable { mutableStateOf(initialKeepSignedIn) }
-    var showServerDialog by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     val scrollState = rememberScrollState()
-
-    if (showServerDialog) {
-        BackendConfigDialog(
-            currentConfig = backendConfig,
-            isAuthenticated = false,
-            isTestingConnection = isTestingConnection,
-            feedback = backendConfigFeedback,
-            onTestConnection = onTestBackendConfig,
-            onSave = onSaveBackendConfig,
-            onClearApiKey = onClearBackendApiKey,
-            onReset = onResetBackendConfig,
-            onDismiss = {
-                showServerDialog = false
-                onDismissBackendConfigFeedback()
-            }
-        )
-    }
 
     MidnightBackdrop {
         Box(
@@ -390,38 +358,6 @@ fun LoginScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = AppTheme.extended.textMuted
                     )
-
-                    Spacer(modifier = Modifier.height(14.dp))
-                    OutlinedButton(
-                        onClick = {
-                            onDismissBackendConfigFeedback()
-                            showServerDialog = true
-                        },
-                        enabled = !isLoggingIn && !isCheckingSession,
-                        border = BorderStroke(1.dp, AppTheme.extended.borderSubtle),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("login_configure_server_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Tune,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (backendConfig.hasCustomEndpointOrProject) {
-                                "Server: ${backendConfig.host}"
-                            } else {
-                                "Configure Appwrite Server"
-                            },
-                            fontFamily = if (backendConfig.hasCustomEndpointOrProject) JetBrainsMono else null,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
                 }
             }
         }

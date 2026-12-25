@@ -152,7 +152,11 @@ fun SettingsScreen(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "Manage login persistence, display options, cache, and connection status.",
+                    text = if (account.isAdmin) {
+                        "Manage login persistence, display options, cache, and backend settings."
+                    } else {
+                        "Manage login persistence, display options, and cache."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -393,7 +397,7 @@ fun SettingsScreen(
                 SettingsSwitchRow(
                     icon = Icons.Rounded.Badge,
                     title = "Show document IDs",
-                    subtitle = "Display Appwrite photo and user IDs on payment cards",
+                    subtitle = "Display photo and user IDs on payment cards",
                     checked = settings.showDocumentIds,
                     onCheckedChange = { checked ->
                         onUpdateSettings { it.copy(showDocumentIds = checked) }
@@ -475,27 +479,25 @@ fun SettingsScreen(
             }
         }
 
-        // Backend & About card
+        // Backend (Admin only) & About card
         item {
             GlassCard {
                 SettingsSectionHeader(
                     icon = Icons.Rounded.Info,
-                    title = "App & Backend",
+                    title = if (account.isAdmin) "App & Backend" else "About",
                     tint = AppTheme.extended.violet
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 InfoKeyValueRow(label = "Version", value = BuildConfig.VERSION_NAME)
-                InfoKeyValueRow(label = "Endpoint", value = backendConfig.endpoint)
-                InfoKeyValueRow(label = "Project ID", value = backendConfig.projectId)
-                InfoKeyValueRow(label = "Database", value = AppwriteConfig.DATABASE_ID)
                 if (account.isAdmin) {
+                    InfoKeyValueRow(label = "Endpoint", value = backendConfig.endpoint)
+                    InfoKeyValueRow(label = "Project ID", value = backendConfig.projectId)
+                    InfoKeyValueRow(label = "Database", value = AppwriteConfig.DATABASE_ID)
                     InfoKeyValueRow(
                         label = "API Key",
                         value = if (backendConfig.hasApiKey) "${backendConfig.maskedApiKey} (Encrypted)" else "Not set"
                     )
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-                if (account.isAdmin) {
+                    Spacer(modifier = Modifier.height(12.dp))
                     Button(
                         onClick = {
                             onDismissBackendConfigFeedback()
@@ -521,32 +523,32 @@ fun SettingsScreen(
                         Text("Configure Endpoint, Project ID & API Key")
                     }
                     Spacer(modifier = Modifier.height(10.dp))
-                }
-                OutlinedButton(
-                    onClick = onTestConnection,
-                    enabled = !isTestingConnection,
-                    border = BorderStroke(1.dp, AppTheme.extended.borderSubtle),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("settings_test_connection_button")
-                ) {
-                    if (isTestingConnection) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Testing connection…")
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.CloudDone,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Test backend connection")
+                    OutlinedButton(
+                        onClick = onTestConnection,
+                        enabled = !isTestingConnection,
+                        border = BorderStroke(1.dp, AppTheme.extended.borderSubtle),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("settings_test_connection_button")
+                    ) {
+                        if (isTestingConnection) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Testing connection…")
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.CloudDone,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Test backend connection")
+                        }
                     }
                 }
             }

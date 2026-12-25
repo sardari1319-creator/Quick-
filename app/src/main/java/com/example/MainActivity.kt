@@ -75,35 +75,15 @@ class MainActivity : ComponentActivity() {
                             isCheckingSession = true,
                             isLoggingIn = false,
                             initialKeepSignedIn = state.settings.keepSignedIn,
-                            backendConfig = state.backendConfig,
-                            isTestingConnection = state.isTestingConnection,
                             feedback = state.loginMessage,
-                            backendConfigFeedback = state.backendConfigFeedback,
-                            onLogin = viewModel::login,
-                            onTestBackendConfig = { endpoint, projectId, apiKey ->
-                                viewModel.testBackendConfig(endpoint, projectId, apiKey, forModal = true)
-                            },
-                            onSaveBackendConfig = viewModel::saveBackendConfig,
-                            onClearBackendApiKey = viewModel::clearBackendApiKey,
-                            onResetBackendConfig = viewModel::resetBackendConfig,
-                            onDismissBackendConfigFeedback = viewModel::clearBackendConfigFeedback
+                            onLogin = viewModel::login
                         )
                         is SessionState.LoggedOut -> LoginScreen(
                             isCheckingSession = false,
                             isLoggingIn = state.isLoggingIn,
                             initialKeepSignedIn = state.settings.keepSignedIn,
-                            backendConfig = state.backendConfig,
-                            isTestingConnection = state.isTestingConnection,
                             feedback = state.loginMessage,
-                            backendConfigFeedback = state.backendConfigFeedback,
-                            onLogin = viewModel::login,
-                            onTestBackendConfig = { endpoint, projectId, apiKey ->
-                                viewModel.testBackendConfig(endpoint, projectId, apiKey, forModal = true)
-                            },
-                            onSaveBackendConfig = viewModel::saveBackendConfig,
-                            onClearBackendApiKey = viewModel::clearBackendApiKey,
-                            onResetBackendConfig = viewModel::resetBackendConfig,
-                            onDismissBackendConfigFeedback = viewModel::clearBackendConfigFeedback
+                            onLogin = viewModel::login
                         )
                         is SessionState.Authenticated -> {
                             if (session.account.isAdmin) {

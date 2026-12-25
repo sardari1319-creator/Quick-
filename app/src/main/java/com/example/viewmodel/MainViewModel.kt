@@ -454,7 +454,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 settings = _uiState.value.settings,
                 backendConfig = validated,
                 loginMessage = StatusFeedback(
-                    "Appwrite server updated to ${validated.host}. Please sign in again.",
+                    "Settings updated. Please sign in again.",
                     false
                 )
             )
@@ -508,7 +508,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 settings = _uiState.value.settings,
                 backendConfig = defaults,
                 loginMessage = StatusFeedback(
-                    "Appwrite settings reset to defaults. Please sign in again.",
+                    "Settings reset to defaults. Please sign in again.",
                     false
                 )
             )
